@@ -93,19 +93,20 @@ func TestShouldAddTool_SingleToolEnabled(t *testing.T) {
 func TestValidToolNames(t *testing.T) {
 	t.Run("ValidToolNames contains all expected tools", func(t *testing.T) {
 		expectedTools := map[string]bool{
-			ToolConversationsHistory:        true,
-			ToolConversationsReplies:        true,
-			ToolConversationsAddMessage:     true,
-			ToolReactionsAdd:                true,
-			ToolReactionsRemove:             true,
-			ToolAttachmentGetData:           true,
-			ToolConversationsSearchMessages: true,
-			ToolChannelsList:                true,
-			ToolUsergroupsList:              true,
-			ToolUsergroupsMe:                true,
-			ToolUsergroupsCreate:            true,
-			ToolUsergroupsUpdate:            true,
-			ToolUsergroupsUsersUpdate:       true,
+			ToolConversationsHistory:               true,
+			ToolConversationsReplies:               true,
+			ToolConversationsAddMessage:             true,
+			ToolReactionsAdd:                        true,
+			ToolReactionsRemove:                     true,
+			ToolAttachmentGetData:                   true,
+			ToolConversationsSearchMessages:         true,
+			ToolChannelsList:                        true,
+			ToolUsergroupsList:                      true,
+			ToolUsergroupsMe:                        true,
+			ToolUsergroupsCreate:                    true,
+			ToolUsergroupsUpdate:                    true,
+			ToolUsergroupsUsersUpdate:               true,
+			ToolConversationsCancelScheduledMessage: true,
 		}
 
 		assert.Equal(t, len(expectedTools), len(ValidToolNames), "ValidToolNames should have %d tools", len(expectedTools))
@@ -129,6 +130,7 @@ func TestValidToolNames(t *testing.T) {
 		assert.Equal(t, "usergroups_create", ToolUsergroupsCreate)
 		assert.Equal(t, "usergroups_update", ToolUsergroupsUpdate)
 		assert.Equal(t, "usergroups_users_update", ToolUsergroupsUsersUpdate)
+		assert.Equal(t, "conversations_cancel_scheduled_message", ToolConversationsCancelScheduledMessage)
 	})
 }
 
