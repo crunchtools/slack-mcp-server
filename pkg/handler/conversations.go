@@ -110,6 +110,26 @@ type usersSearchParams struct {
 	limit int
 }
 
+type cancelScheduledMessageParams struct {
+	channel            string
+	scheduledMessageID string
+}
+
+// parseAddMessageDelay returns the configured scheduling delay from
+// SLACK_MCP_ADD_MESSAGE_DELAY. Default is 3m. "0" or "0s" disables
+// scheduling (immediate send). Unparseable values fall back to 3m.
+func parseAddMessageDelay() time.Duration {
+	raw := os.Getenv("SLACK_MCP_ADD_MESSAGE_DELAY")
+	if raw == "" {
+		return 3 * time.Minute
+	}
+	d, err := time.ParseDuration(raw)
+	if err != nil {
+		return 3 * time.Minute
+	}
+	return d
+}
+
 type ConversationsHandler struct {
 	apiProvider *provider.ApiProvider
 	logger      *zap.Logger
@@ -228,7 +248,35 @@ func (ch *ConversationsHandler) ConversationsAddMessageHandler(ctx context.Conte
 		options = append(options, slack.MsgOptionDisableMediaUnfurl())
 	}
 
-	ch.logger.Debug("Posting Slack message",
+	delay := parseAddMessageDelay()
+	if delay > 0 {
+		postAtUnix := time.Now().Add(delay).Unix()
+		postAt := fmt.Sprintf("%d", postAtUnix)
+		ch.logger.Debug("Scheduling Slack message",
+			zap.String("channel", params.channel),
+			zap.String("thread_ts", params.threadTs),
+			zap.String("post_at", postAt),
+			zap.Duration("delay", delay),
+		)
+		respChannel, scheduledMsgID, err := ch.apiProvider.Slack().ScheduleMessageContext(ctx, params.channel, postAt, options...)
+		if err != nil {
+			ch.logger.Error("Slack ScheduleMessageContext failed", zap.Error(err))
+			return nil, err
+		}
+		postAtTime := time.Unix(postAtUnix, 0).UTC().Format(time.RFC3339)
+		if params.threadTs != "" {
+			return mcp.NewToolResultText(fmt.Sprintf(
+				`{"scheduled_message_id":%q,"channel":%q,"post_at":%q,"delay":%q,"thread_ts":%q}`,
+				scheduledMsgID, respChannel, postAtTime, delay.String(), params.threadTs,
+			)), nil
+		}
+		return mcp.NewToolResultText(fmt.Sprintf(
+			`{"scheduled_message_id":%q,"channel":%q,"post_at":%q,"delay":%q}`,
+			scheduledMsgID, respChannel, postAtTime, delay.String(),
+		)), nil
+	}
+
+	ch.logger.Debug("Posting Slack message immediately",
 		zap.String("channel", params.channel),
 		zap.String("thread_ts", params.threadTs),
 		zap.String("content_type", params.contentType),
@@ -239,10 +287,9 @@ func (ch *ConversationsHandler) ConversationsAddMessageHandler(ctx context.Conte
 		return nil, err
 	}
 
-	toolConfig := os.Getenv("SLACK_MCP_ADD_MESSAGE_MARK")
-	if toolConfig == "1" || toolConfig == "true" || toolConfig == "yes" {
-		err := ch.apiProvider.Slack().MarkConversationContext(ctx, params.channel, respTimestamp)
-		if err != nil {
+	markConfig := os.Getenv("SLACK_MCP_ADD_MESSAGE_MARK")
+	if markConfig == "1" || markConfig == "true" || markConfig == "yes" {
+		if err := ch.apiProvider.Slack().MarkConversationContext(ctx, params.channel, respTimestamp); err != nil {
 			ch.logger.Error("Slack MarkConversationContext failed", zap.Error(err))
 			return nil, err
 		}
@@ -265,6 +312,44 @@ func (ch *ConversationsHandler) ConversationsAddMessageHandler(ctx context.Conte
 
 	messages := ch.convertMessagesFromHistory(history.Messages, historyParams.ChannelID, false)
 	return marshalMessagesToCSV(messages)
+}
+
+// ConversationsCancelScheduledMessageHandler cancels a scheduled message before it sends.
+func (ch *ConversationsHandler) ConversationsCancelScheduledMessageHandler(ctx context.Context, request mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+	ch.logger.Debug("ConversationsCancelScheduledMessageHandler called", zap.Any("params", request.Params))
+
+	if ready, err := ch.apiProvider.IsReady(); !ready {
+		ch.logger.Error("API provider not ready", zap.Error(err))
+		return nil, err
+	}
+
+	params, err := ch.parseParamsToolCancelScheduledMessage(ctx, request)
+	if err != nil {
+		ch.logger.Error("Failed to parse cancel-scheduled-message params", zap.Error(err))
+		return nil, err
+	}
+
+	deleteParams := &slack.DeleteScheduledMessageParameters{
+		Channel:            params.channel,
+		ScheduledMessageID: params.scheduledMessageID,
+		AsUser:             false,
+	}
+
+	ch.logger.Debug("Cancelling scheduled Slack message",
+		zap.String("channel", params.channel),
+		zap.String("scheduled_message_id", params.scheduledMessageID),
+	)
+
+	_, err = ch.apiProvider.Slack().DeleteScheduledMessageContext(ctx, deleteParams)
+	if err != nil {
+		ch.logger.Error("Slack DeleteScheduledMessageContext failed", zap.Error(err))
+		return nil, err
+	}
+
+	return mcp.NewToolResultText(fmt.Sprintf(
+		`{"cancelled":true,"channel":%q,"scheduled_message_id":%q}`,
+		params.channel, params.scheduledMessageID,
+	)), nil
 }
 
 // ReactionsAddHandler adds an emoji reaction to a message
@@ -924,6 +1009,28 @@ func (ch *ConversationsHandler) parseParamsToolAddMessage(ctx context.Context, r
 		threadTs:    threadTs,
 		text:        msgText,
 		contentType: contentType,
+	}, nil
+}
+
+func (ch *ConversationsHandler) parseParamsToolCancelScheduledMessage(ctx context.Context, request mcp.CallToolRequest) (*cancelScheduledMessageParams, error) {
+	channel := request.GetString("channel_id", "")
+	if channel == "" {
+		return nil, errors.New("channel_id must be a string")
+	}
+	channel, err := ch.resolveChannelID(ctx, channel)
+	if err != nil {
+		ch.logger.Error("Channel not found", zap.String("channel", channel), zap.Error(err))
+		return nil, err
+	}
+
+	scheduledMessageID := request.GetString("scheduled_message_id", "")
+	if scheduledMessageID == "" {
+		return nil, errors.New("scheduled_message_id must be a string")
+	}
+
+	return &cancelScheduledMessageParams{
+		channel:            channel,
+		scheduledMessageID: scheduledMessageID,
 	}, nil
 }
 

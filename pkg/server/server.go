@@ -36,8 +36,9 @@ const (
 	ToolUsergroupsList              = "usergroups_list"
 	ToolUsergroupsMe                = "usergroups_me"
 	ToolUsergroupsCreate            = "usergroups_create"
-	ToolUsergroupsUpdate            = "usergroups_update"
-	ToolUsergroupsUsersUpdate       = "usergroups_users_update"
+	ToolUsergroupsUpdate                   = "usergroups_update"
+	ToolUsergroupsUsersUpdate              = "usergroups_users_update"
+	ToolConversationsCancelScheduledMessage = "conversations_cancel_scheduled_message"
 )
 
 var ValidToolNames = []string{
@@ -54,6 +55,7 @@ var ValidToolNames = []string{
 	ToolUsergroupsCreate,
 	ToolUsergroupsUpdate,
 	ToolUsergroupsUsersUpdate,
+	ToolConversationsCancelScheduledMessage,
 }
 
 func ValidateEnabledTools(tools []string) error {
@@ -178,6 +180,30 @@ func NewMCPServer(provider *provider.ApiProvider, logger *zap.Logger, enabledToo
 			mcp.Description("Content type of the message. Default is 'text/markdown'. Allowed values: 'text/markdown', 'text/plain'."),
 		),
 	), conversationsHandler.ConversationsAddMessageHandler)
+	}
+
+	addMessageDelayRaw := os.Getenv("SLACK_MCP_ADD_MESSAGE_DELAY")
+	schedulingEnabled := true
+	if addMessageDelayRaw != "" {
+		if d, err := time.ParseDuration(addMessageDelayRaw); err == nil && d == 0 {
+			schedulingEnabled = false
+		}
+	}
+
+	if schedulingEnabled && shouldAddTool(ToolConversationsCancelScheduledMessage, enabledTools, "SLACK_MCP_ADD_MESSAGE_TOOL") {
+		s.AddTool(mcp.NewTool(ToolConversationsCancelScheduledMessage,
+			mcp.WithDescription("Cancel a scheduled Slack message before it sends. Use the scheduled_message_id returned by conversations_add_message when SLACK_MCP_ADD_MESSAGE_DELAY is active."),
+			mcp.WithTitleAnnotation("Cancel Scheduled Message"),
+			mcp.WithDestructiveHintAnnotation(true),
+			mcp.WithString("channel_id",
+				mcp.Required(),
+				mcp.Description("ID of the channel in format Cxxxxxxxxxx or its name starting with #... or @... aka #general or @username_dm."),
+			),
+			mcp.WithString("scheduled_message_id",
+				mcp.Required(),
+				mcp.Description("The scheduled_message_id (typically starts with 'Q') returned by conversations_add_message."),
+			),
+		), conversationsHandler.ConversationsCancelScheduledMessageHandler)
 	}
 
 	if shouldAddTool(ToolReactionsAdd, enabledTools, "SLACK_MCP_REACTION_TOOL") {

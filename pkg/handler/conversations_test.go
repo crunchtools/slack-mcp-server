@@ -633,6 +633,43 @@ func TestUnitIsChannelAllowedForConfig(t *testing.T) {
 	}
 }
 
+func TestUnitParseAddMessageDelay(t *testing.T) {
+	tests := []struct {
+		name string
+		env  string
+		want time.Duration
+	}{
+		{"empty env defaults to 3m", "", 3 * time.Minute},
+		{"explicit 3m", "3m", 3 * time.Minute},
+		{"30s", "30s", 30 * time.Second},
+		{"1h30m", "1h30m", 90 * time.Minute},
+		{"0s disables scheduling", "0s", 0},
+		{"0 disables scheduling", "0", 0},
+		{"invalid value defaults to 3m", "notaduration", 3 * time.Minute},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			prev := os.Getenv("SLACK_MCP_ADD_MESSAGE_DELAY")
+			defer func() {
+				if prev == "" {
+					os.Unsetenv("SLACK_MCP_ADD_MESSAGE_DELAY")
+				} else {
+					os.Setenv("SLACK_MCP_ADD_MESSAGE_DELAY", prev)
+				}
+			}()
+			if tt.env == "" {
+				os.Unsetenv("SLACK_MCP_ADD_MESSAGE_DELAY")
+			} else {
+				os.Setenv("SLACK_MCP_ADD_MESSAGE_DELAY", tt.env)
+			}
+			got := parseAddMessageDelay()
+			if got != tt.want {
+				t.Errorf("parseAddMessageDelay() = %v, want %v", got, tt.want)
+			}
+		})
+	}
+}
+
 func TestUnitIsSlackUserIDPrefix(t *testing.T) {
 	tests := []struct {
 		name string
